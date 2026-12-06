@@ -1,0 +1,305 @@
+// DevPilot – initial PostgreSQL schema (Milestone 2)
+// Prisma 6.x: connection URL via env("DATABASE_URL") in this file.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  DONE
+  CANCELLED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+  TOOL
+}
+
+enum AgentRunStatus {
+  PENDING
+  RUNNING
+  WAITING_APPROVAL
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum AgentStepStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+}
+
+enum FileChangeType {
+  CREATE
+  MODIFY
+  DELETE
+  RENAME
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+/// Durable proposal-batch persistence lifecycle on AgentRun (Milestone 7.1.3C4A).
+/// NONE = no tracked batch (default / pre-migration). COMPLETE is required before
+/// approve/apply/resume. IN_PROGRESS / INCOMPLETE are never treated as ready.
+enum ProposalPersistenceStatus {
+  NONE
+  IN_PROGRESS
+  COMPLETE
+  INCOMPLETE
+}
+
+enum WorkspaceScanStatus {
+  NEVER_SCANNED
+  PENDING
+  SCANNING
+  SUCCEEDED
+  FAILED
+}
+
+enum WorkspaceIndexStatus {
+  NEVER_INDEXED
+  PENDING
+  INDEXING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+
+
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model Project {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspaces    Workspace[]
+  tasks         Task[]
+  conversations Conversation[]
+
+  @@index([name])
+  @@map("projects")
+}
+
+model Workspace {
+  id            String               @id @default(cuid())
+  projectId     String
+  name          String
+  rootPath      String?
+  scanStatus    WorkspaceScanStatus  @default(NEVER_SCANNED)
+  lastScannedAt DateTime?
+  scanError     String?
+  scanMetadata  Json?
+  indexStatus   WorkspaceIndexStatus @default(NEVER_INDEXED)
+  lastIndexedAt DateTime?
+  indexError    String?
+  indexStats    Json?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks       Task[]
+  fileChanges FileChange[]
+  codeChunks  CodeChunk[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+  @@index([scanStatus])
+  @@index([indexStatus])
+  @@map("workspaces")
+}
+
+model CodeChunk {
+  id                  String                       @id @default(cuid())
+  workspaceId         String
+  filePath            String
+  language            String?
+  chunkIndex          Int
+  content             String
+  contentHash         String
+  startLine           Int
+  endLine             Int
+  embeddingModel      String
+  embeddingDimensions Int
+  /// pgvector column; write/read via Prisma raw SQL.
+  embedding           Unsupported("vector(768)")?
+  createdAt           DateTime                     @default(now())
+  updatedAt           DateTime                     @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, filePath, chunkIndex])
+  @@index([workspaceId])
+  @@index([workspaceId, filePath])
+  @@index([contentHash])
+  @@map("code_chunks")
+}
+
+
+
+model Task {
+  id          String     @id @default(cuid())
+  projectId   String
+  workspaceId String?
+  title       String
+  description String?
+  status      TaskStatus @default(TODO)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  project   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  agentRuns AgentRun[]
+  approvals Approval[]
+
+  @@index([projectId])
+  @@index([workspaceId])
+  @@index([status])
+  @@map("tasks")
+}
+
+model Conversation {
+  id        String   @id @default(cuid())
+  projectId String
+  title     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages  Message[]
+  agentRuns AgentRun[]
+
+  @@index([projectId])
+  @@map("conversations")
+}
+
+model Message {
+  id             String      @id @default(cuid())
+  conversationId String
+  role           MessageRole
+  content        String
+  createdAt      DateTime    @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([createdAt])
+  @@map("messages")
+}
+
+model AgentRun {
+  id             String         @id @default(cuid())
+  taskId         String?
+  conversationId String?
+  status         AgentRunStatus @default(PENDING)
+  error          String?
+  /// Durable batch lifecycle for sequential Nest proposal persistence.
+  proposalPersistenceStatus ProposalPersistenceStatus @default(NONE)
+  /// Intended proposal count for the current batch; set before the first persist.
+  proposalIntendedCount     Int?
+  /// Successfully persisted proposals in the current batch (never exceeds intended).
+  proposalPersistedCount    Int                        @default(0)
+  /// Operator incomplete-batch recovery audit (Milestone 7.1.3C4B). Null until recovered.
+  /// Stores actor, reason, timestamp, expired approval IDs — not a second lifecycle enum.
+  proposalRecoveryAudit     Json?
+  startedAt      DateTime       @default(now())
+  completedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  task         Task?         @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  steps        AgentStep[]
+  fileChanges  FileChange[]
+  approvals    Approval[]
+
+  @@index([taskId])
+  @@index([conversationId])
+  @@index([status])
+  @@index([proposalPersistenceStatus])
+  @@map("agent_runs")
+}
+
+model AgentStep {
+  id         String          @id @default(cuid())
+  agentRunId String
+  stepIndex  Int
+  type       String
+  name       String?
+  input      Json?
+  output     Json?
+  status     AgentStepStatus @default(PENDING)
+  error      String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  agentRun AgentRun @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+
+  @@unique([agentRunId, stepIndex])
+  @@index([agentRunId])
+  @@index([status])
+  @@map("agent_steps")
+}
+
+model FileChange {
+  id          String         @id @default(cuid())
+  agentRunId  String
+  workspaceId String?
+  path        String
+  changeType  FileChangeType
+  diff        String?
+  createdAt   DateTime       @default(now())
+
+  agentRun  AgentRun   @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  approval  Approval?
+
+  @@index([agentRunId])
+  @@index([workspaceId])
+  @@index([path])
+  @@map("file_changes")
+}
+
+model Approval {
+  id           String         @id @default(cuid())
+  agentRunId   String?
+  taskId       String?
+  fileChangeId String?        @unique
+  status       ApprovalStatus @default(PENDING)
+  reason       String?
+  decidedAt    DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  agentRun   AgentRun?   @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+  task       Task?       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  fileChange FileChange? @relation(fields: [fileChangeId], references: [id], onDelete: SetNull)
+
+  @@index([agentRunId])
+  @@index([taskId])
+  @@index([status])
+  @@map("approvals")
+}

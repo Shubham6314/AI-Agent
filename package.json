@@ -1,0 +1,50 @@
+{
+  "name": "devpilot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DevPilot – autonomous AI coding agent platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n web,api,ai -c cyan,green,magenta \"npm run dev -w @devpilot/web\" \"npm run dev -w @devpilot/api\" \"npm run dev -w @devpilot/ai-engine\"",
+    "dev:web": "npm run dev -w @devpilot/web",
+    "dev:api": "npm run dev -w @devpilot/api",
+    "dev:ai-engine": "npm run dev -w @devpilot/ai-engine",
+    "build": "npm run build -w @devpilot/shared-types && npm run build -w @devpilot/web && npm run build -w @devpilot/api && npm run build -w @devpilot/ai-engine",
+    "build:shared-types": "npm run build -w @devpilot/shared-types",
+    "build:web": "npm run build -w @devpilot/web",
+    "build:api": "npm run build -w @devpilot/api",
+    "build:ai-engine": "npm run build -w @devpilot/ai-engine",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "format": "prettier --write \"**/*.{ts,tsx,js,cjs,mjs,json,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,cjs,mjs,json,md,yml,yaml}\"",
+    "prisma:generate": "npm run prisma:generate -w @devpilot/api",
+    "prisma:validate": "npm run prisma:validate -w @devpilot/api",
+    "prisma:migrate:dev": "npm run prisma:migrate:dev -w @devpilot/api",
+    "prisma:migrate:deploy": "npm run prisma:migrate:deploy -w @devpilot/api",
+    "prisma:studio": "npm run prisma:studio -w @devpilot/api",
+    "test": "npm run test -w @devpilot/shared-types && npm run test -w @devpilot/ai-engine && npm run test -w @devpilot/api && npm run test -w @devpilot/web",
+    "test:shared-types": "npm run test -w @devpilot/shared-types",
+    "test:ai-engine": "npm run test -w @devpilot/ai-engine",
+    "test:api": "npm run test -w @devpilot/api",
+    "test:web": "npm run test -w @devpilot/web"
+
+  },
+
+
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.26.1",
+    "@typescript-eslint/parser": "^8.26.1",
+    "concurrently": "^9.1.2",
+    "eslint": "^8.57.1",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2"
+  }
+
+}
